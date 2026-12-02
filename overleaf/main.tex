@@ -6,6 +6,8 @@
 \usepackage{tabularx}
 \usepackage{array}
 \usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
 \usepackage{amsmath}
 \usepackage{amssymb}
 \usepackage{cite}
@@ -98,7 +100,7 @@ We test four expectations: (i) a valid joint reservation reduces dispatch-time r
 
 \section{Protocol and model}
 
-Figure~\ref{fig:architecture} summarizes the control path. The scheduler observes
+Figure~\ref{fig:architecture} summarizes the proposed control path and the simulation used to evaluate it. The scheduler observes
 task metadata and worker readiness, obtains either an unprotected readiness answer
 or a reservation token, and dispatches after a control-plane delay. The cloud path
 is deliberately common to every policy so that differences arise from edge
@@ -106,19 +108,45 @@ readiness rather than a privileged fallback rule.
 
 \begin{figure*}[t]
 \centering
-\setlength{\fboxsep}{6pt}
-\fbox{\parbox{0.16\textwidth}{\centering\textbf{Task source}\\version hash\\arrival, deadline}}
-\hspace{3pt}$\longrightarrow$
-\fbox{\parbox{0.21\textwidth}{\centering\textbf{Scheduler}\\estimate completion\\select policy and target}}
-\hspace{3pt}$\longleftrightarrow$
-\fbox{\parbox{0.23\textwidth}{\centering\textbf{Edge worker}\\artifact cache + epoch\\single execution slot}}
-\hspace{3pt}$\dashrightarrow$
-\fbox{\parbox{0.17\textwidth}{\centering\textbf{Cloud fallback}\\reliable but higher latency}}
-\\[5pt]
-\fbox{\parbox{0.73\textwidth}{\centering Reservation response binds
-$(\text{worker epoch},\text{task ID},\text{artifact hash},\text{nonce},\text{expiry})$;
-dispatch atomically consumes it once or receives a categorized refusal.}}
-\caption{Logical workflow of version-bound readiness reservation and the common fallback path.}
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\small,
+  stage/.style={draw=blue!55!black, fill=blue!5, rounded corners=2pt,
+                text width=31mm, minimum height=18mm, align=center, inner sep=3pt},
+  outcome/.style={stage, draw=teal!60!black, fill=teal!8, minimum height=12mm},
+  heading/.style={font=\small\bfseries, anchor=west, text=blue!55!black},
+  flow/.style={-{Latex[length=2mm]}, thick, draw=blue!55!black},
+  fallback/.style={flow, dashed, draw=teal!60!black}]
+\node[heading] at (-1.7,1.1) {A. Proposed reservation protocol};
+\node[stage] (request) at (0,0) {\textbf{Task request}\\Artifact hash and deadline};
+\node[stage] (select) at (4.1,0) {\textbf{Scheduler}\\Check projected finish and select target};
+\node[stage] (reserve) at (8.2,0) {\textbf{Edge worker}\\Pin exact version and hold one slot};
+\node[stage] (dispatch) at (12.3,0) {\textbf{Dispatch}\\Validate and consume token before start};
+\node[outcome] (cloud) at (4.1,-2.15) {\textbf{Cloud fallback}\\Common to all policies};
+\node[outcome] (release) at (8.2,-2.15) {\textbf{Release resources}\\On expiry or cancellation};
+\node[outcome] (edge) at (12.3,-2.15) {\textbf{Edge execution}\\Run the requested version};
+\draw[flow] (request) -- (select);
+\draw[flow] (select) -- (reserve);
+\draw[flow] (reserve) -- (dispatch);
+\draw[fallback] (select) -- node[left,font=\scriptsize]{Edge unsuitable} (cloud);
+\draw[flow] (reserve) -- (release);
+\draw[flow] (dispatch) -- (edge);
+\draw[fallback] (dispatch.south west) -- ++(0,-0.32) -|
+   node[pos=.36,above,font=\scriptsize]{Refusal at dispatch} (cloud.north east);
+\draw[blue!22] (-1.7,-3.15) -- (14,-3.15);
+\node[heading] at (-1.7,-3.75) {B. Implemented simulation and evaluation};
+\node[stage] (matrix) at (0,-4.95) {\textbf{24 configurations}\\Delay, eviction, load and hold duration};
+\node[stage] (trace) at (4.1,-4.95) {\textbf{Paired workloads}\\30 seeds per cell\\1,000 tasks per policy};
+\node[stage] (policies) at (8.2,-4.95) {\textbf{Five policies}\\Ads, on-demand, artifact, slot and joint};
+\node[stage] (metrics) at (12.3,-4.95) {\textbf{Outcomes}\\Deadlines, refusals, latency and hold costs};
+\draw[flow] (matrix) -- (trace);
+\draw[flow] (trace) -- (policies);
+\draw[flow] (policies) -- (metrics);
+\end{tikzpicture}%
+}
+\caption{Proposed dispatch and reservation workflow (A) and the implemented
+simulation evaluation (B). The simulator models readiness protection and hold
+lifetime. The token lifecycle shown in A describes the proposed protocol.}
 \label{fig:architecture}
 \end{figure*}
 
@@ -245,9 +273,9 @@ claim the single edge slot during the dispatch interval. Cancellations occur aft
 a reservation decision and therefore reveal unused holding cost. All random draws
 are derived from a seed-specific generator and materialized before policy replay.
 
-Event ordering is deterministic when timestamps match. Expiry is evaluated before
-token consumption at the same timestamp, so a token is valid strictly within its
-declared lifetime. Artifact mismatch and slot unavailability are recorded
+The simulator treats readiness protection as active when dispatch delay is less
+than or equal to the configured reservation lifetime. None of the frozen
+factor combinations places dispatch exactly at expiry. Artifact mismatch and slot unavailability are recorded
 separately; a start affected by both contributes once to total readiness refusal.
 The cloud completion time includes retry cost only after a failed selected edge
 start. These rules are fixed across the matrix and tested for deterministic replay.
@@ -286,11 +314,15 @@ events, contention events, and cancellations. Each seed generates this trace onc
 all five policies replay the same task and hazard variates, which reduces
 between-policy noise without sharing mutable policy state.
 
+The simulator models a lease through policy-specific artifact and slot
+protection and a lifetime comparison. It does not instantiate or validate
+serialized tokens, nonces, or worker epochs, and it does not simulate worker
+restart recovery. These are requirements of the proposed worker protocol.
+
 The policy layer implements a common interface and common placement estimator.
 Advertisement reads a cached snapshot refreshed at a fixed interval. On-demand
 checks the current cache and slot but releases both before dispatch. Artifact-only
-and slot-only preserve exactly one readiness dimension. Joint reservation performs
-the check and both holds as one state transition. The execution layer categorizes
+and slot-only preserve exactly one readiness dimension. Joint reservation protects both resources during the modeled dispatch interval. The execution layer categorizes
 artifact and slot refusals, applies cloud fallback, and records terminal outcomes.
 The metrics layer writes one CSV row per policy and seed, then aggregates by
 configuration with means and 95\% confidence intervals.
@@ -302,8 +334,9 @@ decimal places. This check validates our aggregation path against released data;
 it is not presented as a rerun of Komet's original distributed deployment.
 
 Reproduction requires Python~3 and no third-party runtime dependencies. From the
-repository root, the complete verification is:
+repository root, initialize the Komet submodule for its released traces and then run:
 \begin{verbatim}
+git submodule update --init
 python3 scripts/reproduce_komet.py
 python3 -m unittest discover -s tests -v
 python3 scripts/run_experiments.py
