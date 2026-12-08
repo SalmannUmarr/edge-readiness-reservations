@@ -6,6 +6,8 @@
 \usepackage{tabularx}
 \usepackage{array}
 \usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
 \usepackage{amsmath}
 \usepackage{amssymb}
 \usepackage{cite}
@@ -22,7 +24,7 @@ National University of Computer and Emerging Sciences, Pakistan}}
 \maketitle
 
 \begin{abstract}
-An edge scheduler can select a worker that appears ready, only to find at dispatch that the required artifact version has been evicted or replaced, or that its execution slot has been claimed. We study this dispatch-to-start readiness race with a deterministic discrete-event model of one constrained edge worker and a higher-latency cloud fallback. The proposed protocol atomically reserves an exact artifact version and one execution slot for a bounded, single-use token. We compare periodic advertisements, on-demand checking, artifact-only and slot-only ablations, and joint reservations across 24 configurations of dispatch delay, eviction rate, contention, and token lifetime; each configuration uses 30 shared seeds and 1,000 tasks per policy. In a representative high-stress condition (30~ms dispatch delay, 8 evictions/s, load coefficient 0.75, 50~ms token lifetime), joint reservation reaches 84.73\% deadline satisfaction versus 59.88\% for on-demand checking and 46.04\% for advertisements. It eliminates modeled dispatch-time readiness refusals while holding artifact state and occasionally wasting reserved slot time. These are simulation results, not a deployment-performance claim: hazards and costs are scenario parameters, and the model has one edge worker and no real container or control-plane implementation. The contribution is a reproducible, mechanism-focused characterization of the reliability--resource tradeoff.
+An edge scheduler can select a worker that appears ready, only to find at dispatch that the required artifact version has been evicted or replaced, or that its execution slot has been claimed. We study this dispatch-to-start readiness race with a deterministic discrete-event model of one constrained edge worker and a higher-latency cloud fallback. The proposed protocol atomically reserves an exact artifact version and one execution slot for a bounded, single-use token. We compare periodic advertisements, on-demand checking, artifact-only and slot-only ablations, and joint reservations across 24 configurations of dispatch delay, eviction rate, contention, and token lifetime; each configuration uses 30 shared seeds and 1,000 tasks per policy. In a representative high-stress condition (30~ms dispatch delay, 8 evictions/s, load coefficient 0.75, 50~ms token lifetime), joint reservation reaches 84.73\% deadline satisfaction versus 59.88\% for on-demand checking and 46.04\% for advertisements. It eliminates modeled dispatch-time readiness refusals while holding artifact state and occasionally wasting reserved slot time. In a separate held-out evaluation, reservation-aware PPO and a fixed 50~ms joint hold both achieved 85.10\% deadline satisfaction. These are simulation results, not a deployment-performance claim: hazards and costs are scenario parameters, and the model has one edge worker and no real container or control-plane implementation. The contribution is a reproducible, mechanism-focused characterization of the reliability--resource tradeoff.
 
 \vspace{2pt}\noindent\textbf{Implementation and reproducibility artifact:}
 \url{https://github.com/SalmannUmarr/edge-readiness-reservations}
@@ -38,6 +40,20 @@ artifact versioning, cache eviction, deadline-aware scheduling
 
 Edge--cloud systems often choose an execution site from advertised artifact and capacity state. That observation can be stale before the request reaches the worker. During the resulting interval, a cache can evict or replace an exact function artifact, and competing work can occupy the observed slot. The scheduler then faces refusal, an initialization or retry path, or cloud fallback after part of the soft-deadline budget has already elapsed.
 
+The base paper, Komet \cite{komet}, combines function execution and data
+replication to move services between low-Earth-orbit satellites as coverage
+changes. Its released scheduling traces give us an independent reference for
+how placement changes affect round-trip time (RTT) and service migration.
+Our focus is the shorter interval between choosing a worker and starting a
+single invocation. Even a placement decision that minimizes RTT can miss an
+application deadline if the required artifact or execution slot becomes
+unavailable during that interval. We separate the effect of fresher readiness
+information from the effect of reserving resources. A second experiment asks
+whether a learned scheduler can improve upon a fixed reservation when
+dispatch delay, eviction, and contention change. Komet's trace check and the
+simulator's deadline experiments measure different outcomes, which we report
+separately.
+
 Existing systems make valuable but different contributions. AIHO addresses offloading and latency in serverless multi-edge-to-cloud systems \cite{li2025aiho}; AWL combines learned dispatch with warm-container-aware scheduling \cite{li2025awl}; and stale-load-aware offloading considers predictive information quality \cite{hamid2026staleness}. Serverledge provides implemented function offloading and migration across the edge--cloud continuum \cite{russo2024framework}. None of these results alone establishes a novelty claim for this work. Instead, this paper isolates a narrow question: what happens when both an exact artifact version and an execution slot can become unavailable between readiness observation and task start?
 
 We evaluate a short-lived, version-bound readiness reservation. After atomically checking a requested artifact hash and a slot, the worker issues a single-use token tied to its epoch, the task, the hash, and an expiry. Until consumption, cancellation, or expiry, the token pins the artifact and holds the slot. The protocol does not promise survival across a crash, partition, or hard invalidation.
@@ -46,7 +62,7 @@ This paper makes three bounded contributions:
 \begin{enumerate}
 \item a precise dispatch-to-start model that separates artifact and slot hazards while preserving exact-version execution for every policy;
 \item a five-policy controlled comparison, including artifact-only and slot-only ablations; and
-\item seeded raw results, summaries, and tests supporting reproducibility of the simulation.
+\item seeded raw results, summaries, and tests supporting reproducibility, plus a held-out reservation-aware PPO comparison.
 \end{enumerate}
 
 \section{Related Work and Research Gap}
@@ -67,22 +83,48 @@ Deadline-aware edge scheduling is commonly formulated as an optimization over la
 
 Uncertain state is directly relevant to our time-of-check-to-time-of-use problem. Hamid \emph{et al.} show that periodic load broadcasts can be stale and evaluate predictive load estimates \cite{hamid2026staleness}; uncertain processing cycles and intermittent connectivity similarly motivate robust offloading rather than decisions based on perfect observations \cite{deng2024uncertain}. Reliability-aware serverless deployment recognizes that dynamic function placement can fail under limited resources \cite{zhang2025reliability}. These approaches predict, optimize, or tolerate uncertain state. They do not create a bounded commitment that prevents the selected readiness state from changing before dispatch.
 
+\subsection{Research following Komet}
+
+Later edge studies explore decentralized scheduling and rule-based
+low-latency scheduling \cite{s42,s40}. FaasOrc separates scheduling
+and caching into two decision levels, while layer-wise caching considers
+which parts of an artifact remain warm \cite{s26,s19}. ServerlessLLM
+shows the importance of model loading and locality for inference
+startup \cite{s04}. These studies motivate reporting artifact and slot
+failures separately.
+
+SCALE uses deep reinforcement learning for container scheduling, and
+event-driven double dueling Q-learning addresses joint function
+offloading and scheduling \cite{s12,s14}. Multi-objective DRL and
+cold-start-aware DQN expose trade-offs between placement and resource
+costs \cite{s17,s18}. Other work formulates deadline-aware offloading
+under concurrency explicitly \cite{s11}. A comparative study asks when
+reinforcement learning is warranted for edge serverless scheduling
+\cite{s13}, motivating the fixed joint-hold control in our RA-PPO experiment.
+
 \subsection{Gap and positioning}
 
-The closest studies account for warm containers, cache state, deadline risk, or stale measurements, but they treat an observation as information rather than a temporary resource grant. The gap is therefore not another latency predictor. It is the absence of a controlled evaluation of a joint, version-specific artifact pin and slot hold during the dispatch interval. Our work narrows the claim accordingly: we test whether protecting both readiness dimensions removes modeled dispatch refusals, quantify the resource cost, and separate the two effects with ablations. The official Komet artifact is used only for an independent released-trace verification and as provenance for the selected baseline; the formal bibliography below is limited to DOI-bearing journal articles as required by the course.
+Leases support bounded cache consistency or resource access \cite{s01,s21},
+and demand prediction can inform latency-aware edge capacity reservation
+\cite{s20}. A recent taxonomy places these mechanisms in the wider serverless
+cloud--edge literature \cite{s22}. We isolate the effect of jointly preserving
+one exact artifact version and one execution slot until dispatch, compare
+it with single-resource holds, and test whether learning adds value over a
+fixed lifetime. Table~\ref{tab:ppo} positions the study against Komet and
+representative related research.
 
 \section{Background and research question}
 
-Komet is the selected baseline because its public artifact includes deterministic scheduling outputs suitable for a focused verification. We recalculate its \S8.1 trace-derived results from the released CSVs. Table~\ref{tab:komet} shows exact reproduction of migration counts and mean RTT agreement within 0.005~ms of values printed to two decimals. This is a verification of released traces, not a rerun of Komet's full distributed deployment.
+Komet \cite{komet} is the selected base paper because its public artifact includes deterministic scheduling outputs suitable for a focused verification. We recalculate its \S8.1 trace-derived results from the released CSVs. Table~\ref{tab:komet} shows exact reproduction of migration counts and mean RTT agreement within 0.005~ms of values printed to two decimals. This is a verification of released traces, not a rerun of Komet's full distributed deployment.
 
 \begin{table}[ht]
 \centering
-\caption{Komet \S8.1 released-trace verification.}
+\caption{Komet \S8.1 released-trace verification. Round-trip times (RTT) are in milliseconds.}
 \label{tab:komet}
 \small
 \begin{tabular}{lrrr}
 \toprule
-Strategy & Paper RTT (ms) & Recalculated RTT (ms) & Migrations \\
+Strategy & Paper RTT & Recalculated RTT & Migrations \\
 \midrule
 MinMax & 4.980 & 4.9849 & 16 \\
 Komet 10\% & 4.990 & 4.9901 & 12 \\
@@ -98,7 +140,7 @@ We test four expectations: (i) a valid joint reservation reduces dispatch-time r
 
 \section{Protocol and model}
 
-Figure~\ref{fig:architecture} summarizes the control path. The scheduler observes
+Figure~\ref{fig:architecture} summarizes the proposed control path and the simulation used to evaluate it. The scheduler observes
 task metadata and worker readiness, obtains either an unprotected readiness answer
 or a reservation token, and dispatches after a control-plane delay. The cloud path
 is deliberately common to every policy so that differences arise from edge
@@ -106,19 +148,45 @@ readiness rather than a privileged fallback rule.
 
 \begin{figure*}[t]
 \centering
-\setlength{\fboxsep}{6pt}
-\fbox{\parbox{0.16\textwidth}{\centering\textbf{Task source}\\version hash\\arrival, deadline}}
-\hspace{3pt}$\longrightarrow$
-\fbox{\parbox{0.21\textwidth}{\centering\textbf{Scheduler}\\estimate completion\\select policy and target}}
-\hspace{3pt}$\longleftrightarrow$
-\fbox{\parbox{0.23\textwidth}{\centering\textbf{Edge worker}\\artifact cache + epoch\\single execution slot}}
-\hspace{3pt}$\dashrightarrow$
-\fbox{\parbox{0.17\textwidth}{\centering\textbf{Cloud fallback}\\reliable but higher latency}}
-\\[5pt]
-\fbox{\parbox{0.73\textwidth}{\centering Reservation response binds
-$(\text{worker epoch},\text{task ID},\text{artifact hash},\text{nonce},\text{expiry})$;
-dispatch atomically consumes it once or receives a categorized refusal.}}
-\caption{Logical workflow of version-bound readiness reservation and the common fallback path.}
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\small,
+  stage/.style={draw=blue!55!black, fill=blue!5, rounded corners=2pt,
+                text width=31mm, minimum height=18mm, align=center, inner sep=3pt},
+  outcome/.style={stage, draw=teal!60!black, fill=teal!8, minimum height=12mm},
+  heading/.style={font=\small\bfseries, anchor=west, text=blue!55!black},
+  flow/.style={-{Latex[length=2mm]}, thick, draw=blue!55!black},
+  fallback/.style={flow, dashed, draw=teal!60!black}]
+\node[heading] at (-1.7,1.1) {A. Proposed reservation protocol};
+\node[stage] (request) at (0,0) {\textbf{Task request}\\Artifact hash and deadline};
+\node[stage] (select) at (4.1,0) {\textbf{Scheduler}\\Check projected finish and select target};
+\node[stage] (reserve) at (8.2,0) {\textbf{Edge worker}\\Pin exact version and hold one slot};
+\node[stage] (dispatch) at (12.3,0) {\textbf{Dispatch}\\Validate and consume token before start};
+\node[outcome] (cloud) at (4.1,-2.15) {\textbf{Cloud fallback}\\Common to all policies};
+\node[outcome] (release) at (8.2,-2.15) {\textbf{Release resources}\\On expiry or cancellation};
+\node[outcome] (edge) at (12.3,-2.15) {\textbf{Edge execution}\\Run the requested version};
+\draw[flow] (request) -- (select);
+\draw[flow] (select) -- (reserve);
+\draw[flow] (reserve) -- (dispatch);
+\draw[fallback] (select) -- node[left,font=\scriptsize]{Edge unsuitable} (cloud);
+\draw[flow] (reserve) -- (release);
+\draw[flow] (dispatch) -- (edge);
+\draw[fallback] (dispatch.south west) -- ++(0,-0.32) -|
+   node[pos=.36,above,font=\scriptsize]{Refusal at dispatch} (cloud.north east);
+\draw[blue!22] (-1.7,-3.15) -- (14,-3.15);
+\node[heading] at (-1.7,-3.75) {B. Fixed-policy simulation and evaluation};
+\node[stage] (matrix) at (0,-4.95) {\textbf{24 configurations}\\Delay, eviction, load and hold duration};
+\node[stage] (trace) at (4.1,-4.95) {\textbf{Paired workloads}\\30 seeds per cell\\1,000 tasks per policy};
+\node[stage] (policies) at (8.2,-4.95) {\textbf{Five policies}\\Ads, on-demand, artifact, slot and joint};
+\node[stage] (metrics) at (12.3,-4.95) {\textbf{Outcomes}\\Deadlines, refusals, latency and hold costs};
+\draw[flow] (matrix) -- (trace);
+\draw[flow] (trace) -- (policies);
+\draw[flow] (policies) -- (metrics);
+\end{tikzpicture}%
+}
+\caption{Proposed dispatch and reservation workflow (A) and the implemented
+simulation evaluation (B). The simulator models readiness protection and hold
+lifetime. The token lifecycle shown in A describes the proposed protocol. The learned-policy extension is evaluated separately.}
 \label{fig:architecture}
 \end{figure*}
 
@@ -245,9 +313,9 @@ claim the single edge slot during the dispatch interval. Cancellations occur aft
 a reservation decision and therefore reveal unused holding cost. All random draws
 are derived from a seed-specific generator and materialized before policy replay.
 
-Event ordering is deterministic when timestamps match. Expiry is evaluated before
-token consumption at the same timestamp, so a token is valid strictly within its
-declared lifetime. Artifact mismatch and slot unavailability are recorded
+The simulator treats readiness protection as active when dispatch delay is less
+than or equal to the configured reservation lifetime. None of the frozen
+factor combinations places dispatch exactly at expiry. Artifact mismatch and slot unavailability are recorded
 separately; a start affected by both contributes once to total readiness refusal.
 The cloud completion time includes retry cost only after a failed selected edge
 start. These rules are fixed across the matrix and tested for deterministic replay.
@@ -286,11 +354,15 @@ events, contention events, and cancellations. Each seed generates this trace onc
 all five policies replay the same task and hazard variates, which reduces
 between-policy noise without sharing mutable policy state.
 
+The simulator models a lease through policy-specific artifact and slot
+protection and a lifetime comparison. It does not instantiate or validate
+serialized tokens, nonces, or worker epochs, and it does not simulate worker
+restart recovery. These are requirements of the proposed worker protocol.
+
 The policy layer implements a common interface and common placement estimator.
 Advertisement reads a cached snapshot refreshed at a fixed interval. On-demand
 checks the current cache and slot but releases both before dispatch. Artifact-only
-and slot-only preserve exactly one readiness dimension. Joint reservation performs
-the check and both holds as one state transition. The execution layer categorizes
+and slot-only preserve exactly one readiness dimension. Joint reservation protects both resources during the modeled dispatch interval. The execution layer categorizes
 artifact and slot refusals, applies cloud fallback, and records terminal outcomes.
 The metrics layer writes one CSV row per policy and seed, then aggregates by
 configuration with means and 95\% confidence intervals.
@@ -302,8 +374,9 @@ decimal places. This check validates our aggregation path against released data;
 it is not presented as a rerun of Komet's original distributed deployment.
 
 Reproduction requires Python~3 and no third-party runtime dependencies. From the
-repository root, the complete verification is:
+repository root, initialize the Komet submodule for its released traces and then run:
 \begin{verbatim}
+git submodule update --init
 python3 scripts/reproduce_komet.py
 python3 -m unittest discover -s tests -v
 python3 scripts/run_experiments.py
@@ -312,20 +385,46 @@ The final command deterministically writes 3,600 seed-level rows and 120 aggrega
 rows. The repository retains source, tests, baseline CSVs, raw outputs, summaries,
 and this manuscript so an evaluator can demonstrate every reported number.
 
+
+\subsection{Reservation-aware PPO extension}
+
+The learned scheduler augments the fixed-policy study in a separate experiment.
+It uses a masked actor--critic with one shared hidden layer of 32 tanh units and
+the clipped PPO objective \cite{ppo}. At each task arrival,
+the actor chooses cloud execution, unreserved edge execution, or a joint edge
+hold lasting 20, 50, or 100~ms. The simulator masks edge actions when the
+observed version or free slot is unavailable or the projected completion
+exceeds the deadline. The selected edge policy still uses the simulator's
+exact-version check and common cloud fallback.
+
+The eleven inputs summarize deadline offset, projected slack, edge RTT, slot
+availability, version match, advertisement age, dispatch delay, eviction
+rate, replacement rate, competing load, and cumulative readiness refusals per
+submitted task. Future workload events remain hidden from the actor. The
+per-task objective credits on-time completion and penalizes missed deadlines,
+refusals, fallback, control messages, unused slot-time, pin duration, and
+wrong-version execution.
+
+Training uses Adam with learning rate 0.001, discount 0.99, generalized
+advantage estimation with $\lambda=0.95$, clipping at 0.2, and five
+optimization passes in minibatches of 128. Each update uses eight episode
+rollouts. We train one model (initialization seed 42) on 192 episodes of 1,000
+tasks using workload seeds 1000000--1000191. Episodes cycle through the eight
+delay, eviction, and load combinations in Table~\ref{tab:config}. The scheduler
+chooses the hold duration online, so lifetime is not an additional training
+regime. We freeze the actor and select its highest-probability valid action
+during evaluation on 30 disjoint seeds (10001--10030).
+
 \section{Results}
 
-\subsection{Aggregate matrix view}
+Joint reservation leads the original fixed-policy matrix, and RA-PPO ties
+the fixed 50~ms joint hold on held-out workloads. The Komet trace check in
+Table~\ref{tab:komet} measures RTT and migrations. Our experiments measure
+task deadline satisfaction and readiness refusals, so we compare Komet and
+RA-PPO by design and evaluation scope. The numerical policy comparisons
+use only shared simulator workloads.
 
-Table~\ref{tab:overall} gives an unweighted descriptive mean across the 24 retained
-cells. It is not a substitute for factor-specific analysis: the table deliberately
-mixes token lifetimes that do and do not cover dispatch. It is useful as a compact
-check that the representative stress condition is not the only cell in which the
-policy ordering appears. Across the full matrix, joint reservation has the highest
-deadline satisfaction and lowest mean latency and refusal rate. Its residual
-3.34\% refusal is explained by cells where the 20~ms lifetime expires before a
-30~ms dispatch.
-
-\begin{table*}[t]
+\begin{table*}[!t]
 \centering
 \caption{Unweighted descriptive mean over all 24 configuration cells.}
 \label{tab:overall}
@@ -341,18 +440,12 @@ Slot-only & 78.00 & 8.67 & 64.10 & 90.74 & 3,414 \\
 Joint reservation & \textbf{82.15} & \textbf{3.34} & \textbf{61.38} & \textbf{87.67} & 3,362 \\
 \bottomrule
 \end{tabular}
-\end{table*}
-
-\subsection{Representative stress condition}
-
-Table~\ref{tab:stress} reports the most demanding retained condition: 30~ms dispatch delay, 8 evictions/s, competing-load coefficient 0.75, and 50~ms lifetime. A 50~ms lifetime covers the 30~ms dispatch interval. Joint reservation has no modeled readiness refusals and achieves the highest deadline satisfaction. Relative to on-demand, the absolute improvement is 24.85 percentage points; relative to advertisement, it is 38.69 points. All policies record zero invalid-version executions because exact-version rejection is enforced uniformly.
-
-\begin{table*}[ht]
+\par\medskip
 \centering
 \caption{Mean outcomes in the representative stress condition; $\pm$ is the 95\% interval across 30 seeds.}
 \label{tab:stress}
 \small
-\begin{tabularx}{\textwidth}{lrrrrr}
+\begin{tabular}{lrrrrr}
 \toprule
 Policy & Deadline satisfaction & Refusal rate & Mean latency (ms) & p95 (ms) & Messages/run \\
 \midrule
@@ -362,15 +455,79 @@ Artifact-only & 67.47\% $\pm$ 0.54 & 17.36\% & 104.15 & 146 & 3,294 \\
 Slot-only & 72.78\% $\pm$ 0.57 & 13.59\% & 98.88 & 146 & 3,429 \\
 Joint reservation & \textbf{84.73\% $\pm$ 0.46} & \textbf{0.00\%} & \textbf{90.81} & \textbf{104} & 3,285 \\
 \bottomrule
+\end{tabular}
+\par\medskip
+\centering
+\caption{Joint-reservation lifetime in the stress condition.}
+\label{tab:ttl}
+\footnotesize
+\begin{tabular}{rrrrr}
+\toprule
+TTL & Deadline & Refusal & Unused slot & Pinned \\
+(ms) & (\%) & (\%) & (s) & (MB-s) \\
+\midrule
+20 & 59.88 & 25.69 & 0.181 & 1,079.9 \\
+50 & 84.73 & 0.00 & 0.233 & 1,464.2 \\
+100 & 84.73 & 0.00 & 0.233 & 1,464.2 \\
+\bottomrule
+\end{tabular}
+\par\medskip
+\centering
+\caption{Base paper, representative related work, and evaluated policies.
+Simulator outcomes are held-out means across eight regimes and 30 shared
+seeds. Fixed holds use 50~ms. The last column gives RA-PPO minus each
+simulator policy in percentage points with a paired 95\% bootstrap interval.
+External studies use different workloads and metrics.}
+\label{tab:ppo}
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}p{.19\textwidth}Xr l@{}}
+\toprule
+Study or policy & Decision method & Evaluation or reservation scope & On time (\%) & Difference [95\% interval] \\
+\midrule
+Komet \cite{komet} & Trajectory-aware placement and migration & LEO platform and scheduling traces. Four migration counts reproduced. Mean RTT within 0.005~ms. & --- & --- \\
+AWL \cite{li2025awl} & Learned dispatch & Warm-container-aware queues and Azure-derived evaluation. & --- & --- \\
+Predictive offloading \cite{hamid2026staleness} & Predict stale load & Estimates changing load in a separate offloading model. & --- & --- \\
+rFaaS \cite{s21} & Lease-based execution & Resource leases and RDMA in a separate FaaS system. & --- & --- \\
+\midrule
+Advertisement & Periodic snapshot & No resource hold. & 60.18 & $+24.92$ [$+24.46$, $+25.38$] \\
+On-demand & Current readiness query & No resource hold. & 72.88 & $+12.22$ [$+11.97$, $+12.49$] \\
+Artifact-only & Fixed hold & Exact version only. & 77.40 & $+7.71$ [$+7.47$, $+7.94$] \\
+Slot-only & Fixed hold & Execution slot only. & 79.49 & $+5.61$ [$+5.40$, $+5.85$] \\
+Joint reservation & Fixed hold & Exact version and execution slot. & 85.10 & $0.00$ [$0.00$, $0.00$] \\
+RA-PPO & Masked actor--critic & Cloud or edge with a learned hold choice. & 85.10 & --- \\
+\bottomrule
 \end{tabularx}
 \end{table*}
 
-\begin{figure}[t]
+\begin{figure*}[!t]
 \centering
-\includegraphics[width=\columnwidth]{figures/policy_comparison.png}
-\caption{Deadline satisfaction and readiness refusal in the representative stress condition. Error bars are 95\% confidence intervals across 30 seeds.}
+\includegraphics[width=\textwidth]{figures/results.pdf}
+\caption{(a) Held-out deadline satisfaction by policy over eight regimes and
+30 seeds. Paired uncertainty is reported in Table~\ref{tab:ppo}.
+(b) Fixed joint-hold lifetime sweep under 30~ms dispatch delay, 8 evictions/s,
+and contention coefficient 0.75, averaged across the original 30 seeds.}
 \label{fig:policycomparison}
-\end{figure}
+\end{figure*}
+\subsection{Aggregate matrix view}
+
+Table~\ref{tab:overall} gives an unweighted descriptive mean across the 24 retained
+cells. It is not a substitute for factor-specific analysis: the table deliberately
+mixes token lifetimes that do and do not cover dispatch. It is useful as a compact
+check that the representative stress condition is not the only cell in which the
+policy ordering appears. Across the full matrix, joint reservation has the highest
+deadline satisfaction and lowest mean latency and refusal rate. Its residual
+3.34\% refusal is explained by cells where the 20~ms lifetime expires before a
+30~ms dispatch.
+
+
+
+\subsection{Representative stress condition}
+
+Table~\ref{tab:stress} reports the most demanding retained condition: 30~ms dispatch delay, 8 evictions/s, competing-load coefficient 0.75, and 50~ms lifetime. A 50~ms lifetime covers the 30~ms dispatch interval. Joint reservation has no modeled readiness refusals and achieves the highest deadline satisfaction. Relative to on-demand, the absolute improvement is 24.85 percentage points; relative to advertisement, it is 38.69 points. All policies record zero invalid-version executions because exact-version rejection is enforced uniformly.
+
+
+
+
 
 The ablations support the mechanism interpretation without proving generality. Artifact-only reservation leaves slot contention exposed; slot-only reservation leaves eviction and replacement exposed. Slot-only is stronger in this cell because the configured competing-slot hazard is more influential than the modeled artifact hazard. That result should not be generalized to other systems or workloads.
 
@@ -389,27 +546,12 @@ does not improve these outcomes because successful tokens are consumed at dispat
 the retained mean holding cost is consequently unchanged in this model. A real
 system with queueing before consumption could produce a different cost curve.
 
-\begin{table}[t]
-\centering
-\caption{Joint-reservation lifetime in the stress condition.}
-\label{tab:ttl}
-\footnotesize
-\begin{tabular}{rrrrr}
-\toprule
-TTL & Deadline & Refusal & Unused slot & Pinned \\
-(ms) & (\%) & (\%) & (s) & (MB-s) \\
-\midrule
-20 & 59.88 & 25.69 & 0.181 & 1,079.9 \\
-50 & 84.73 & 0.00 & 0.233 & 1,464.2 \\
-100 & 84.73 & 0.00 & 0.233 & 1,464.2 \\
-\bottomrule
-\end{tabular}
-\end{table}
+
 
 \subsection{Cross-scenario interpretation}
 
 The retained matrix contains both low- and high-churn settings rather than only the
-representative cell plotted in Fig.~\ref{fig:policycomparison}. Advertisement is
+representative cell summarized in Table~\ref{tab:stress}. Advertisement is
 most exposed because its snapshot can already be stale at selection. On-demand
 removes pre-decision staleness but leaves the dispatch interval unprotected. The
 two single-resource ablations identify which hazard dominates a cell: slot-only is
@@ -424,6 +566,37 @@ but the present paper avoids claiming population-level significance from interva
 overlap alone. Most importantly, all policies produce zero invalid-version
 executions. The deadline gain is therefore not purchased by relaxing semantic
 correctness.
+
+
+\subsection{Held-out results for reservation-aware PPO}
+
+Table~\ref{tab:ppo} compares the learned policy with the five original
+policies on the same held-out workloads. We average the paired
+deadline-satisfaction difference across all eight regimes per seed and then
+construct a percentile interval from 5,000 bootstrap resamples of the 30
+seed-level differences. The intervals capture workload variation conditional
+on this one trained model. They do not measure sensitivity to training
+initialization. The original 24-cell experiment uses its own seeds and
+continues to stand as a separate comparison.
+
+
+
+Across 240,000 evaluated decisions, RA-PPO chose cloud 139,844 times and a
+100~ms joint hold for 100,156 edge dispatch decisions. It chose none of the
+shorter holds or the unreserved edge action. The 50~ms fixed joint policy
+also eliminated dispatch-time readiness refusals. Both lifetimes protect the
+dispatch interval at 10 and 30~ms, and the model stops charging hold time
+at dispatch. Consequently, the learned hold gives the same observed
+deadline satisfaction and simulated holding cost as the fixed joint policy.
+This experiment shows that PPO can learn to use joint holds in the model.
+It does not establish an advantage from adapting the duration.
+
+
+Figure~\ref{fig:policycomparison} plots the held-out policy means and shows
+where increasing the fixed lifetime ceases to improve either measured outcome.
+The panels use the held-out and original seed sets respectively.
+
+
 
 \section{Discussion}
 
@@ -475,13 +648,27 @@ python3 -m unittest discover -s tests -v
 python3 scripts/run_experiments.py
 \end{verbatim}
 
+For the learned-policy extension, install the separate dependencies and
+run the training and evaluation script from the repository root:
+\begin{verbatim}
+python3 -m pip install \
+    -r requirements-ra-ppo.txt
+python3 scripts/run_ra_ppo.py
+\end{verbatim}
+The command exports a policy checkpoint, held-out run-level CSV, and JSON
+summary with action counts and paired intervals. The standard-library fixed
+policy workflow does not require NumPy.
+
 The next empirical phase should implement two constrained edge workers and one cloud-role worker in containers, measure cache initialization, execution, and control-plane costs, then freeze a calibrated configuration before confirmatory runs. It should add worker epochs and unguessable or signed tokens, test restart/cancellation/replay behavior, and report all terminal failure categories. Until that work is completed, the present contribution must be described as a reproducible simulation study.
 
 \section{Conclusion}
 
-Version-bound readiness reservations address a specific time-of-check-to-time-of-use race: a chosen worker can lose either the requested artifact version or a free execution slot before dispatch. In a seeded single-worker simulation, joint reservations eliminate the modeled readiness refusal when their lifetime covers dispatch and improve deadline satisfaction in high-churn, high-contention conditions. The improvement requires more control work and resource holding, and the model's constraints prohibit a deployment claim. The principal result is a transparent basis for a calibrated container testbed, not a universal scheduling guarantee.
+Version-bound readiness reservations address a specific time-of-check-to-time-of-use race: a chosen worker can lose either the requested artifact version or a free execution slot before dispatch. In a seeded single-worker simulation, joint reservations eliminate the modeled readiness refusal when their lifetime covers dispatch and improve deadline satisfaction in high-churn, high-contention conditions. The improvement requires more control work and resource holding, and the model's constraints prohibit a deployment claim. RA-PPO tied the fixed 50~ms joint hold at 85.10\% on held-out workloads. Under the modeled delays and costs, learning did not improve on that fixed rule. These results provide a basis for a calibrated container testbed.
 
 \begin{thebibliography}{99}
+
+\bibitem{komet} T. Pfandzelter and D. Bermbach, ``Komet: A serverless platform for low-Earth orbit edge services,'' in \emph{Proc. ACM SoCC}, 2024, pp. 866--882, doi: 10.1145/3698038.3698517.
+
 \bibitem{li2025aiho} X. Li, L. Chen, Z. Yuan, and G. Liu, ``AIHO: Enhancing task offloading and reducing latency in serverless multi-edge-to-cloud systems,'' \emph{Future Generation Computer Systems}, vol. 165, art. 107607, 2025, doi: 10.1016/j.future.2024.107607.
 
 \bibitem{li2025awl} M. Li, F. Xu, Y. Wu, J. Zhang, W. Xu, and Y. Wu, ``Real-time task dispatching and scheduling in serverless edge computing,'' \emph{Ad Hoc Networks}, vol. 174, art. 103854, 2025, doi: 10.1016/j.adhoc.2025.103854.
@@ -511,6 +698,38 @@ Version-bound readiness reservations address a specific time-of-check-to-time-of
 \bibitem{deng2024uncertain} T. Deng, Z. Yu, and D. Yuan, ``Task offloading optimization in mobile edge computing under uncertain processing cycles and intermittent communications,'' \emph{Computer Networks}, vol. 245, art. 110359, 2024, doi: 10.1016/j.comnet.2024.110359.
 
 \bibitem{zhang2025reliability} Z. Zhang, G. Li, W. Liu, T. Qi, and C. Dai, ``Reliability-aware task-driven serverless edge computing function deployment,'' \emph{Computer Networks}, vol. 272, art. 111673, 2025, doi: 10.1016/j.comnet.2025.111673.
+
+\bibitem{s42} X. Chen, M. P. Paidiparthy, D. Da Silva, and L. Hu, ``Ekko: Fully decentralized scheduling for serverless edge computing,'' \emph{in Proc. IEEE Int. Parallel and Distributed Processing Symp. (IPDPS)}, pp. 15--27, 2025, doi: 10.1109/IPDPS64566.2025.00011.
+
+\bibitem{s40} P. A. Birajdar, K. Anchalia, A. Satpathy, and S. K. Addya, ``RUSH: Rule-based scheduling for low-latency serverless computing,'' \emph{IEEE Netw. Lett.}, vol. 8, pp. 1--4, 2026, doi: 10.1109/LNET.2025.3603863.
+
+\bibitem{s26} C. Chen, L. Nagel, L. Cui, W. Jia, and F. P. Tso, ``FaasOrc: A bi-level function scheduling and caching framework for serverless edge computing,'' \emph{J. Netw. Comput. Appl.}, vol. 251, Art. 104490, 2026, doi: 10.1016/j.jnca.2026.104490.
+
+\bibitem{s19} X. Guo, F. Dong, D. Shen, and Z. Huang, ``Popularity-aware layer-wise caching and function scheduling for dynamic workflow at the edge,'' \emph{IEEE Trans. Mobile Comput.}, vol. 25, no. 5, pp. 6277--6291, 2026, doi: 10.1109/TMC.2025.3635845.
+
+\bibitem{s04} Y. Fu, L. Xue, Y. Huang, A.-O. Brabete, D. Ustiugov, Y. Patel, and L. Mai, ``ServerlessLLM: Low-latency serverless inference for large language models,'' \emph{in Proc. 18th USENIX Symp. Operating Systems Design and Implementation}, pp. 135--153, 2024, \url{https://www.usenix.org/conference/osdi24/presentation/fu}.
+
+\bibitem{s12} C. Chen, Z. Jia, A. Sabbioni, R. Farahani, and L. Jiao, ``Scale: Deep reinforcement learning for container scheduling in serverless edge computing,'' \emph{in Proc. IEEE Symp. Computers and Communications (ISCC)}, pp. 1--6, 2026, doi: 10.1109/ISCC70364.2026.11740018.
+
+\bibitem{s14} M. Pandey and Y.-W. Kwon, ``Event-driven double dueling deep Q-learning for efficient serverless edge function offloading and scheduling,'' \emph{IEEE Trans. Cloud Comput.}, vol. 14, no. 3, pp. 1802--1818, 2026, doi: 10.1109/TCC.2026.3703387.
+
+\bibitem{s17} Y. Yang, X. Du, Y. Ye, J. Ding, T. Wang, M. Chen, and K. Li, ``Multi-objective deep reinforcement learning for function offloading in serverless edge computing,'' \emph{IEEE Trans. Serv. Comput.}, vol. 18, no. 1, pp. 288--301, 2025, doi: 10.1109/TSC.2024.3489443.
+
+\bibitem{s18} P. Wu, H. Chen, T. Wu, K. Gu, and Y. Xia, ``Cold-start-aware offloading and resource allocation by importance sampling-based double dueling DQN in serverless edge computing,'' \emph{IEEE Internet Things J.}, vol. 12, no. 19, pp. 40190--40205, 2025, doi: 10.1109/JIOT.2025.3588727.
+
+\bibitem{s11} M.-T. Nguyen, Q.-T. Luu, V. P. Son, L.-N. Tran, and V.-D. Nguyen, ``Deadline-aware task offloading with concurrency in serverless edge computing,'' \emph{IEEE Internet Things J.}, vol. 13, no. 10, pp. 20853--20867, 2026, doi: 10.1109/JIOT.2026.3665108.
+
+\bibitem{s13} C. Latreche, N. Parlavantzas, and H. A. Duran-Limon, ``Do we need reinforcement learning for serverless scheduling at the edge? A comparative evaluation,'' \emph{in Proc. 25th Int. Symp. Parallel and Distributed Computing (ISPDC)}, pp. 48--56, 2026, doi: 10.1109/ISPDC69862.2026.00015.
+
+\bibitem{s01} C. Gray and D. Cheriton, ``Leases: An efficient fault-tolerant mechanism for distributed file cache consistency,'' \emph{in Proc. 12th ACM Symp. Operating Systems Principles}, pp. 202--210, 1989, doi: 10.1145/74850.74870.
+
+\bibitem{s21} M. Copik, K. Taranov, A. Calotoiu, and T. Hoefler, ``rFaaS: Enabling high performance serverless with RDMA and leases,'' \emph{in Proc. IEEE Int. Parallel and Distributed Processing Symp. (IPDPS)}, pp. 897--907, 2023, doi: 10.1109/IPDPS54959.2023.00094.
+
+\bibitem{s20} J. Zhang, J. Wang, Z. Yuan, W. Zhang, and L. Liu, ``Offloading demand prediction-driven latency-aware resource reservation in edge networks,'' \emph{IEEE Internet Things J.}, vol. 10, no. 15, pp. 13826--13836, 2023, doi: 10.1109/JIOT.2023.3263188.
+
+\bibitem{s22} A. Abbasi, D. N. Hakro, A. Ullah, S. S. M. Alqrinawi, A. Hussain, O. Al Rahbi, M. I. Kari, S. M. Al Qassabi, and M. H. F. Md Fauadi, ``Serverless functions in cloud-edge environments: A comprehensive critical review and taxonomy,'' \emph{Future Internet}, vol. 18, no. 9, Art. 496, 2026, doi: 10.3390/fi18090496.
+
+\bibitem{ppo} J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and O. Klimov, ``Proximal policy optimization algorithms,'' arXiv:1707.06347, 2017, doi: 10.48550/arXiv.1707.06347.
 \end{thebibliography}
 
 \end{document}
