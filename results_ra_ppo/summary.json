@@ -1,0 +1,80 @@
+{
+  "model_seed": 42,
+  "training_episodes": 192,
+  "training_seed_range": [
+    1000000,
+    1000191
+  ],
+  "evaluation_seed_range": [
+    10001,
+    10030
+  ],
+  "tasks_per_episode": 1000,
+  "actions": [
+    [
+      false,
+      0.0
+    ],
+    [
+      true,
+      0.0
+    ],
+    [
+      true,
+      20.0
+    ],
+    [
+      true,
+      50.0
+    ],
+    [
+      true,
+      100.0
+    ]
+  ],
+  "ra_ppo_deadline_satisfaction": 0.8510333333333333,
+  "evaluation_action_counts": {
+    "cloud": 139844,
+    "edge_no_hold": 0,
+    "joint_20ms": 0,
+    "joint_50ms": 0,
+    "joint_100ms": 100156
+  },
+  "paired_difference_vs_baselines_at_50ms": {
+    "advertisement": {
+      "mean_pp": 24.919166666666666,
+      "ci95_pp": [
+        24.46370833333333,
+        25.38128125
+      ]
+    },
+    "on_demand": {
+      "mean_pp": 12.22208333333333,
+      "ci95_pp": [
+        11.965406249999996,
+        12.491677083333332
+      ]
+    },
+    "artifact_only": {
+      "mean_pp": 7.705000000000001,
+      "ci95_pp": [
+        7.469145833333331,
+        7.939166666666665
+      ]
+    },
+    "slot_only": {
+      "mean_pp": 5.611666666666667,
+      "ci95_pp": [
+        5.399166666666665,
+        5.850833333333334
+      ]
+    },
+    "joint_reservation": {
+      "mean_pp": 0.0,
+      "ci95_pp": [
+        0.0,
+        0.0
+      ]
+    }
+  }
+}

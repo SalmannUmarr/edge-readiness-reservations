@@ -121,3 +121,16 @@ Replace the remaining Overleaf and registration placeholders. The course require
 3. Y. Fu et al. “ServerlessLLM: Low-Latency Serverless Inference for Large Language Models.” *OSDI*, pp. 135–153, 2024. [USENIX](https://www.usenix.org/conference/osdi24/presentation/fu).
 4. S. Abdi, M. Ashjaei and S. Mubeen. “Task Offloading in Edge-Cloud Computing Using a Q-Learning Algorithm.” *CLOSER*, pp. 159–166, 2024. [DOI](https://doi.org/10.5220/0012590800003711).
 5. C. G. Gray and D. R. Cheriton. “Leases: An Efficient Fault-Tolerant Mechanism for Distributed File Cache Consistency.” *SOSP*, pp. 202–210, 1989. [DOI](https://doi.org/10.1145/74850.74870).
+
+## Reservation-aware PPO
+
+Use Python 3.11 or later to train and evaluate RA-PPO:
+
+```bash
+python3 -m pip install -r requirements-ra-ppo.txt
+python3 scripts/run_ra_ppo.py
+```
+
+The [held-out results](results_ra_ppo/summary.json) cover 30 shared seeds.
+RA-PPO and the fixed 50 ms joint hold both achieved 85.10% deadline satisfaction.
+The run-level CSV and trained checkpoint are in [results_ra_ppo](results_ra_ppo/).

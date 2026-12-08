@@ -14,7 +14,7 @@ from dataclasses import dataclass, asdict
 import math
 import random
 from statistics import mean
-from typing import Iterable
+from typing import Callable, Iterable
 
 
 POLICIES = (
@@ -141,9 +141,15 @@ def generate_tasks(cfg: Config, seed: int) -> list[Task]:
     return result
 
 
-def simulate(policy: str, cfg: Config, seed: int) -> Metrics:
-    if policy not in POLICIES:
+# The learned scheduler chooses (edge, joint-hold lifetime in milliseconds).
+Decision = Callable[[tuple[float, ...], bool, Metrics], tuple[bool, float]]
+
+
+def simulate(policy: str, cfg: Config, seed: int, *, decide: Decision | None = None) -> Metrics:
+    if policy not in POLICIES and (policy != "ra_ppo" or decide is None):
         raise ValueError(f"unknown policy: {policy}")
+    if decide is not None and policy != "ra_ppo":
+        raise ValueError("learned decisions require the ra_ppo policy")
     tasks = generate_tasks(cfg, seed)
     worker = Worker()
     m = Metrics(policy=policy, seed=seed)
@@ -174,6 +180,24 @@ def simulate(policy: str, cfg: Config, seed: int) -> Metrics:
         )
         choose_edge = ready and projected_edge_finish <= task.deadline_ms
 
+        ttl = cfg.reservation_ttl_ms
+        if decide is not None:
+            observations = (
+                (task.deadline_ms - task.arrival_ms) / 150,
+                (task.deadline_ms - projected_edge_finish) / 150,
+                task.edge_rtt_ms / 30,
+                max(0.0, seen_free - task.arrival_ms) / 100,
+                float(seen_version == task.version),
+                (task.arrival_ms - worker.advertised_at_ms) / 50,
+                cfg.dispatch_delay_ms / 50,
+                cfg.eviction_rate_per_s / 10,
+                cfg.replacement_rate_per_s / 10,
+                cfg.competing_load,
+                m.readiness_refusals / m.submitted,
+            )
+            edge_requested, ttl = decide(observations, choose_edge, m)
+            choose_edge = choose_edge and edge_requested
+
         if not choose_edge:
             latency = cfg.cloud_rtt_ms + cfg.cloud_runtime_ms
             _complete(m, task, latency, cloud=True)
@@ -182,28 +206,28 @@ def simulate(policy: str, cfg: Config, seed: int) -> Metrics:
                 worker.version = task.version
             continue
 
-        protect_artifact = policy in ("artifact_only", "joint_reservation")
-        protect_slot = policy in ("slot_only", "joint_reservation")
+        protect_artifact = policy in ("artifact_only", "joint_reservation") or (decide is not None and ttl > 0)
+        protect_slot = policy in ("slot_only", "joint_reservation") or (decide is not None and ttl > 0)
         if protect_artifact or protect_slot:
             m.control_messages += 2  # reserve and grant
 
         dispatch_at = task.arrival_ms + cfg.dispatch_delay_ms
-        reservation_valid = cfg.dispatch_delay_ms <= cfg.reservation_ttl_ms
+        reservation_valid = cfg.dispatch_delay_ms <= ttl
         artifact_protected = protect_artifact and reservation_valid
         slot_protected = protect_slot and reservation_valid
 
         if protect_artifact:
-            held = min(cfg.dispatch_delay_ms, cfg.reservation_ttl_ms)
+            held = min(cfg.dispatch_delay_ms, ttl)
             m.pinned_mb_ms += cfg.artifact_size_mb * held
         if protect_slot:
-            held = min(cfg.dispatch_delay_ms, cfg.reservation_ttl_ms)
+            held = min(cfg.dispatch_delay_ms, ttl)
             m.reserved_slot_ms += held
 
         if task.u_cancel < cfg.cancellation_probability:
             m.cancellations += 1
             if protect_slot:
                 m.unused_reserved_slot_ms += min(
-                    cfg.dispatch_delay_ms, cfg.reservation_ttl_ms
+                    cfg.dispatch_delay_ms, ttl
                 )
             continue
 
